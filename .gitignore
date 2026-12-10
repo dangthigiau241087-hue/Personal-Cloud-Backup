@@ -1,0 +1,14 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# Môi trường và thông tin riêng
+.venv/
+venv/
+.env
+
+# Dữ liệu mẫu và báo cáo sinh ra khi chạy
+data/sample_data/*
+!data/sample_data/.gitkeep
+reports/*.txt
+reports/*.xlsx
