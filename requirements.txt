@@ -1,0 +1,4 @@
+# Thư viện Python đang được các tệp hiện có sử dụng.
+boto3
+
+# Restic là chương trình dòng lệnh bên ngoài, cần cài riêng; không cài bằng pip.

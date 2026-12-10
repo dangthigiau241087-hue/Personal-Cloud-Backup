@@ -1,0 +1,23 @@
+# Khóa và cấu hình AWS cá nhân
+.env
+.env.*
+!.env.example
+.aws/
+aws-credentials*
+credentials.ini
+restic-password*
+*.secret
+
+# Tệp khóa riêng và dữ liệu trạng thái nhạy cảm
+*.pem
+*.key
+*.p12
+*.pfx
+*.tfstate
+*.tfstate.*
+
+# Môi trường và tệp sinh ra khi chạy Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
