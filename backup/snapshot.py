@@ -1,9 +1,3 @@
-"""Khung quản lý snapshot Restic cho dữ liệu đã sao lưu."""
+"""Module quản lý các phiên bản snapshot."""
 
-
-def list_snapshots() -> list[dict[str, str]]:
-    """Trả về danh sách snapshot sau khi tích hợp Restic.
-
-    TODO: gọi lệnh Restic snapshots và chuẩn hóa kết quả.
-    """
-    raise NotImplementedError("Quản lý snapshot sẽ được triển khai sau.")
+# TODO: Bổ sung sau khi nhóm thống nhất cách gọi Restic.
