@@ -22,8 +22,8 @@ Một số dịch vụ có thể bị giới hạn bởi quyền của AWS Acade
 
 | Thành viên | Phụ trách chính |
 |---|---|
-| SV1 | Backup, S3 Storage, snapshot, Lifecycle và phân tích chi phí |
-| SV2 | Restore, Verify, SNS, credentials và kiểm thử bảo mật |
+| Trần Đặng Thị Kim Cương (24110173) | Backup, S3 Storage, snapshot, Lifecycle và phân tích chi phí |
+| Lê Nguyễn Thanh Hiền (24110210) | Restore, Verify, SNS, credentials và kiểm thử bảo mật |
 
 Hai thành viên phối hợp tích hợp và kiểm thử toàn hệ thống. Lịch sử commit và Pull Request ghi nhận quá trình đóng góp.
 
