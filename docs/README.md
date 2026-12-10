@@ -33,7 +33,7 @@ Nếu thư mục tuần chưa có, tạo file đầu tiên bằng **Add file →
 
 ## Ghi chú tiến độ
 
-Bảng worklog đã nằm trong báo cáo tuần, vì vậy không cần lặp lại trong file Markdown riêng. Hãy ghi rõ trong báo cáo công việc của SV1 và SV2, kết quả, thời lượng, vướng mắc và kế hoạch tuần sau.
+Bảng worklog đã nằm trong báo cáo tuần, vì vậy không cần lặp lại trong file Markdown riêng. Hãy ghi rõ trong báo cáo công việc của **Trần Đặng Thị Kim Cương (24110173)** và **Lê Nguyễn Thanh Hiền (24110210)**, kết quả, thời lượng, vướng mắc và kế hoạch tuần sau.
 
 ## An toàn thông tin
 
