@@ -1,0 +1,7 @@
+{
+  "aws_region": "us-east-1",
+  "s3_bucket": "ten-bucket-s3-cua-ban",
+  "restic_password": "MatKhauKhoResticCuaBan",
+  "sns_topic_arn": "",
+  "cloudwatch_log_group": "/personal-backup/logs"
+}
