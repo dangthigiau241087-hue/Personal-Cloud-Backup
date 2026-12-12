@@ -163,15 +163,36 @@ def list_files_in_snapshot(snapshot_id: str = "latest") -> List[Dict]:
     return files
 
 
+def list_directories_in_snapshot(snapshot_id: str = "latest") -> List[Dict]:
+    """Liệt kê các thư mục có bên trong một Snapshot bằng lệnh 'restic ls --json'."""
+    load_and_verify_environment()
+    proc = run_restic_command(["ls", snapshot_id, "--json"])
+
+    directories: List[Dict] = []
+    for line in proc.stdout.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        node = json.loads(line)
+        if node.get("struct_type") == "node" and node.get("type") == "dir":
+            directories.append(
+                {
+                    "name": node.get("name", ""),
+                    "path": node.get("path", ""),
+                }
+            )
+    return directories
+
+
 def _normalize_restic_include_pattern(target_path: str) -> str:
     """
     Chuẩn hóa đường dẫn tập tin/thư mục đầu vào thành mẫu --include hợp lệ cho Restic trên Windows.
-    - Nếu chỉ nhập tên file (vd: 'baocao.txt') -> '**/baocao.txt'
-    - Nếu nhập đường dẫn Windows (vd: 'D:\\CLOUD\\...\\baocao.txt') -> '/D/CLOUD/.../baocao.txt'
+    - Nếu chỉ nhập tên file/thư mục (vd: 'baocao.txt') -> '**/baocao.txt'
+    - Nếu nhập đường dẫn Windows (vd: 'D:\\CLOUD\\...\\sample_data') -> '/D/CLOUD/.../sample_data'
     """
     cleaned = target_path.strip().strip('"').strip("'")
     if not cleaned:
-        raise ValueError("Đường dẫn hoặc tên tập tin cần khôi phục không được để trống.")
+        raise ValueError("Đường dẫn hoặc tên đối tượng cần khôi phục không được để trống.")
 
     if "/" not in cleaned and "\\" not in cleaned:
         return f"**/{cleaned}"
@@ -245,9 +266,7 @@ def restore_single_file(
     target_dir: Optional[str] = None,
     notify: bool = False,
 ) -> dict:
-    """
-    Khôi phục một tập tin cụ thể từ Snapshot trên S3 về thư mục đích trên máy cục bộ.
-    """
+    """Khôi phục một tập tin cụ thể từ Snapshot trên S3 về thư mục đích trên máy cục bộ."""
     include_pattern = _normalize_restic_include_pattern(file_path_or_name)
     expected_filename = Path(file_path_or_name.replace("\\", "/")).name
 
@@ -259,7 +278,6 @@ def restore_single_file(
         notify=notify,
     )
 
-    # Xác minh tệp thực tế đã được tải về thư mục đích
     matched_files = [
         p for p in dest.rglob("*") if p.is_file() and p.name.lower() == expected_filename.lower()
     ]
@@ -274,8 +292,60 @@ def restore_single_file(
     return result
 
 
+def restore_directory(
+    dir_path_or_name: str,
+    snapshot_id: str = "latest",
+    target_dir: Optional[str] = None,
+    notify: bool = False,
+) -> dict:
+    """
+    Khôi phục toàn bộ một thư mục cụ thể (bao gồm các tập tin và thư mục con bên trong)
+    từ Snapshot trên S3 về thư mục đích trên máy cục bộ.
+    """
+    cleaned = dir_path_or_name.strip().strip('"').strip("'")
+    if not cleaned:
+        raise ValueError("Tên hoặc đường dẫn thư mục cần khôi phục không được để trống.")
+
+    expected_dirname = Path(cleaned.replace("\\", "/")).name
+
+    # Tìm đường dẫn chuẩn bên trong Snapshot nếu người dùng chỉ nhập tên thư mục ngắn gọn
+    include_pattern = _normalize_restic_include_pattern(cleaned)
+    snapshot_dirs = list_directories_in_snapshot(snapshot_id)
+    for d in snapshot_dirs:
+        if d["name"].lower() == expected_dirname.lower() or d["path"].lower() == include_pattern.lower():
+            include_pattern = d["path"]
+            break
+
+    dest = Path(target_dir) if target_dir else (DEFAULT_RESTORE_DIR / "directory")
+    result = restore_snapshot(
+        snapshot_id=snapshot_id,
+        target_dir=str(dest),
+        include_paths=[include_pattern],
+        notify=notify,
+    )
+
+    matched_dirs = [
+        p for p in dest.rglob("*") if p.is_dir() and p.name.lower() == expected_dirname.lower()
+    ]
+    if not matched_dirs:
+        raise FileNotFoundError(
+            f"Không tìm thấy thư mục '{dir_path_or_name}' trong Snapshot '{snapshot_id}'."
+        )
+
+    restored_dir_path = matched_dirs[0]
+    restored_files = [f for f in restored_dir_path.rglob("*") if f.is_file()]
+    total_size = sum(f.stat().st_size for f in restored_files)
+
+    result["restored_directory"] = str(restored_dir_path.resolve())
+    result["include_pattern"] = include_pattern
+    result["restored_files_count"] = len(restored_files)
+    result["restored_files"] = [str(f.relative_to(restored_dir_path)) for f in restored_files]
+    result["total_size_bytes"] = total_size
+    return result
+
+
 if __name__ == "__main__":
-    print("=== KIỂM TRA CHỨC NĂNG KHÔI PHỤC MỘT TẬP TIN CỤ THỂ ===")
+    print("=== KIỂM TRA CHỨC NĂNG KHÔI PHỤC DỮ LIỆU (TẬP TIN & THƯ MỤC) ===")
     try:
         snaps = list_snapshots()
         chosen = select_snapshot_interactive(snaps)
@@ -284,20 +354,43 @@ if __name__ == "__main__":
             sys.exit(0)
 
         snap_id = chosen["short_id"]
-        files_in_snap = list_files_in_snapshot(snap_id)
-        print(f"\nDanh sách tập tin hiện có trong Snapshot {snap_id}:")
-        for f in files_in_snap:
-            print(f"  - {f['path']} ({f['size']} bytes)")
+        print("\nChọn chế độ khôi phục:")
+        print("  1. Khôi phục một tập tin cụ thể")
+        print("  2. Khôi phục một thư mục cụ thể (Mặc định)")
+        mode = input("Nhập lựa chọn (1 hoặc 2, nhấn Enter chọn 2): ").strip()
 
-        target_file = input("\nNhập tên hoặc đường dẫn tập tin muốn khôi phục (mặc định 'baocao.txt'): ").strip()
-        if not target_file:
-            target_file = "baocao.txt"
+        if mode == "1":
+            files_in_snap = list_files_in_snapshot(snap_id)
+            print(f"\nDanh sách tập tin hiện có trong Snapshot {snap_id}:")
+            for f in files_in_snap:
+                print(f"  - {f['path']} ({f['size']} bytes)")
 
-        res = restore_single_file(file_path_or_name=target_file, snapshot_id=snap_id)
-        print("\n[OK] Khôi phục tập tin cụ thể thành công!")
-        print(f"     - Snapshot ID     : {res['snapshot_id']}")
-        print(f"     - Mẫu lọc Restic  : {res['include_pattern']}")
-        print(f"     - Tệp đã khôi phục: {res['restored_file']}")
-        print(f"     - Kích thước      : {res['file_size_bytes']} bytes")
+            target_file = input("\nNhập tên hoặc đường dẫn tập tin muốn khôi phục (mặc định 'baocao.txt'): ").strip()
+            if not target_file:
+                target_file = "baocao.txt"
+
+            res = restore_single_file(file_path_or_name=target_file, snapshot_id=snap_id)
+            print("\n[OK] Khôi phục tập tin cụ thể thành công!")
+            print(f"     - Snapshot ID     : {res['snapshot_id']}")
+            print(f"     - Mẫu lọc Restic  : {res['include_pattern']}")
+            print(f"     - Tệp đã khôi phục: {res['restored_file']}")
+            print(f"     - Kích thước      : {res['file_size_bytes']} bytes")
+        else:
+            dirs_in_snap = list_directories_in_snapshot(snap_id)
+            print(f"\nDanh sách thư mục hiện có trong Snapshot {snap_id}:")
+            for d in dirs_in_snap:
+                print(f"  - {d['path']}")
+
+            target_folder = input("\nNhập tên hoặc đường dẫn thư mục muốn khôi phục (mặc định 'sample_data'): ").strip()
+            if not target_folder:
+                target_folder = "sample_data"
+
+            res = restore_directory(dir_path_or_name=target_folder, snapshot_id=snap_id)
+            print("\n[OK] Khôi phục thư mục thành công!")
+            print(f"     - Snapshot ID        : {res['snapshot_id']}")
+            print(f"     - Đường dẫn trong S3 : {res['include_pattern']}")
+            print(f"     - Thư mục đã tải về  : {res['restored_directory']}")
+            print(f"     - Số lượng tập tin   : {res['restored_files_count']} tệp ({res['restored_files']})")
+            print(f"     - Tổng dung lượng    : {res['total_size_bytes']} bytes")
     except Exception as e:
-        print(f"\n[LỖI KHÔI PHỤC TẬP TIN] {e}")
+        print(f"\n[LỖI KHÔI PHỤC DỮ LIỆU] {e}")
