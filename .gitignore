@@ -27,3 +27,4 @@ config.json
 .env
 __pycache__/
 *.pyc
+restored_data/
