@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import shutil
@@ -52,11 +53,83 @@ def run_restic_command(args: List[str]) -> subprocess.CompletedProcess:
     return result
 
 
+def calculate_sha256(file_path: Path) -> str:
+    """Tính mã băm SHA-256 của một tệp tin để kiểm tra tính toàn vẹn dữ liệu."""
+    sha256 = hashlib.sha256()
+    with open(file_path, "rb") as f:
+        for chunk in iter(lambda: f.read(8192), b""):
+            sha256.update(chunk)
+    return sha256.hexdigest()
+
+
+def verify_restored_integrity(original_path: Path, restored_path: Path) -> Dict:
+    """
+    Đối chiếu tính toàn vẹn (số lượng tệp, dung lượng, mã băm SHA-256)
+    giữa dữ liệu gốc trên máy và dữ liệu vừa khôi phục từ Amazon S3.
+    """
+    if not original_path.exists():
+        return {
+            "verified": False,
+            "reason": f"Không tìm thấy đường dẫn gốc '{original_path}' để đối chiếu.",
+            "checked_files": [],
+        }
+
+    checked_files: List[Dict] = []
+    all_matched = True
+
+    if original_path.is_file():
+        orig_hash = calculate_sha256(original_path)
+        rest_hash = calculate_sha256(restored_path)
+        matched = orig_hash == rest_hash
+        all_matched = matched
+        checked_files.append(
+            {
+                "file": original_path.name,
+                "original_sha256": orig_hash,
+                "restored_sha256": rest_hash,
+                "matched": matched,
+            }
+        )
+    else:
+        orig_files = sorted([p for p in original_path.rglob("*") if p.is_file()])
+        for orig_file in orig_files:
+            rel_path = orig_file.relative_to(original_path)
+            rest_file = restored_path / rel_path
+            if not rest_file.exists():
+                all_matched = False
+                checked_files.append(
+                    {
+                        "file": str(rel_path),
+                        "original_sha256": calculate_sha256(orig_file),
+                        "restored_sha256": "MISSING",
+                        "matched": False,
+                    }
+                )
+                continue
+
+            orig_hash = calculate_sha256(orig_file)
+            rest_hash = calculate_sha256(rest_file)
+            matched = orig_hash == rest_hash
+            if not matched:
+                all_matched = False
+            checked_files.append(
+                {
+                    "file": str(rel_path),
+                    "original_sha256": orig_hash,
+                    "restored_sha256": rest_hash,
+                    "matched": matched,
+                }
+            )
+
+    return {
+        "verified": all_matched and len(checked_files) > 0,
+        "total_checked": len(checked_files),
+        "checked_files": checked_files,
+    }
+
+
 def list_snapshots() -> List[Dict]:
-    """
-    Truy vấn danh sách toàn bộ Snapshot hiện có trên kho lưu trữ S3
-    bằng lệnh 'restic snapshots --json' và chuẩn hóa dữ liệu trả về.
-    """
+    """Truy vấn danh sách toàn bộ Snapshot hiện có trên kho lưu trữ S3."""
     load_and_verify_environment()
     try:
         proc = run_restic_command(["snapshots", "--json"])
@@ -185,11 +258,7 @@ def list_directories_in_snapshot(snapshot_id: str = "latest") -> List[Dict]:
 
 
 def _normalize_restic_include_pattern(target_path: str) -> str:
-    """
-    Chuẩn hóa đường dẫn tập tin/thư mục đầu vào thành mẫu --include hợp lệ cho Restic trên Windows.
-    - Nếu chỉ nhập tên file/thư mục (vd: 'baocao.txt') -> '**/baocao.txt'
-    - Nếu nhập đường dẫn Windows (vd: 'D:\\CLOUD\\...\\sample_data') -> '/D/CLOUD/.../sample_data'
-    """
+    """Chuẩn hóa đường dẫn tập tin/thư mục đầu vào thành mẫu --include hợp lệ cho Restic."""
     cleaned = target_path.strip().strip('"').strip("'")
     if not cleaned:
         raise ValueError("Đường dẫn hoặc tên đối tượng cần khôi phục không được để trống.")
@@ -237,15 +306,19 @@ def restore_snapshot(
         }
 
         if notify:
-            send_sns_notification(
+            filter_info = ", ".join(include_paths) if include_paths else "Toan bo Snapshot"
+            msg_id = send_sns_notification(
                 subject=f"[Cloud Backup] Khoi phuc du lieu thanh cong ({snapshot_id})",
                 message=(
-                    f"Trạng thái   : THÀNH CÔNG\n"
-                    f"Snapshot ID  : {snapshot_id}\n"
-                    f"Thư mục đích : {summary['target_dir']}\n"
-                    f"Chi tiết     :\n{summary['output']}"
+                    f"Trạng thái        : THÀNH CÔNG\n"
+                    f"Snapshot ID       : {snapshot_id}\n"
+                    f"Đối tượng lọc     : {filter_info}\n"
+                    f"Thư mục đích      : {summary['target_dir']}\n"
+                    f"Chi tiết Restic   :\n{summary['output'] or 'Hoàn tất giải nén dữ liệu từ S3.'}"
                 ),
             )
+            summary["sns_message_id"] = msg_id
+
         return summary
 
     except Exception as exc:
@@ -298,17 +371,13 @@ def restore_directory(
     target_dir: Optional[str] = None,
     notify: bool = False,
 ) -> dict:
-    """
-    Khôi phục toàn bộ một thư mục cụ thể (bao gồm các tập tin và thư mục con bên trong)
-    từ Snapshot trên S3 về thư mục đích trên máy cục bộ.
-    """
+    """Khôi phục toàn bộ một thư mục cụ thể từ Snapshot trên S3 về thư mục đích trên máy cục bộ."""
     cleaned = dir_path_or_name.strip().strip('"').strip("'")
     if not cleaned:
         raise ValueError("Tên hoặc đường dẫn thư mục cần khôi phục không được để trống.")
 
     expected_dirname = Path(cleaned.replace("\\", "/")).name
 
-    # Tìm đường dẫn chuẩn bên trong Snapshot nếu người dùng chỉ nhập tên thư mục ngắn gọn
     include_pattern = _normalize_restic_include_pattern(cleaned)
     snapshot_dirs = list_directories_in_snapshot(snapshot_id)
     for d in snapshot_dirs:
@@ -345,7 +414,7 @@ def restore_directory(
 
 
 if __name__ == "__main__":
-    print("=== KIỂM TRA CHỨC NĂNG KHÔI PHỤC DỮ LIỆU (TẬP TIN & THƯ MỤC) ===")
+    print("=== KIỂM THỬ TỔNG HỢP KHÔI PHỤC DỮ LIỆU, ĐỐI CHIẾU SHA-256 & CẢNH BÁO SNS ===")
     try:
         snaps = list_snapshots()
         chosen = select_snapshot_interactive(snaps)
@@ -359,6 +428,9 @@ if __name__ == "__main__":
         print("  2. Khôi phục một thư mục cụ thể (Mặc định)")
         mode = input("Nhập lựa chọn (1 hoặc 2, nhấn Enter chọn 2): ").strip()
 
+        send_alert_input = input("Gửi email thông báo qua Amazon SNS sau khi khôi phục? (y/n, mặc định y): ").strip().lower()
+        enable_notify = send_alert_input != "n"
+
         if mode == "1":
             files_in_snap = list_files_in_snapshot(snap_id)
             print(f"\nDanh sách tập tin hiện có trong Snapshot {snap_id}:")
@@ -369,12 +441,22 @@ if __name__ == "__main__":
             if not target_file:
                 target_file = "baocao.txt"
 
-            res = restore_single_file(file_path_or_name=target_file, snapshot_id=snap_id)
+            res = restore_single_file(file_path_or_name=target_file, snapshot_id=snap_id, notify=enable_notify)
+            restored_p = Path(res["restored_file"])
+            local_orig = BASE_DIR / "sample_data" / restored_p.name
+
             print("\n[OK] Khôi phục tập tin cụ thể thành công!")
             print(f"     - Snapshot ID     : {res['snapshot_id']}")
-            print(f"     - Mẫu lọc Restic  : {res['include_pattern']}")
-            print(f"     - Tệp đã khôi phục: {res['restored_file']}")
-            print(f"     - Kích thước      : {res['file_size_bytes']} bytes")
+            print(f"     - Tệp đã khôi phục: {res['restored_file']} ({res['file_size_bytes']} bytes)")
+            if "sns_message_id" in res:
+                print(f"     - SNS Message ID  : {res['sns_message_id']}")
+
+            if local_orig.exists():
+                integrity = verify_restored_integrity(local_orig, restored_p)
+                status_text = "KHỚP 100% (TOÀN VẸN)" if integrity["verified"] else "SAI LỆCH"
+                print(f"     - Kiểm tra SHA-256: {status_text}")
+                for item in integrity["checked_files"]:
+                    print(f"       * {item['file']}: {item['restored_sha256']}")
         else:
             dirs_in_snap = list_directories_in_snapshot(snap_id)
             print(f"\nDanh sách thư mục hiện có trong Snapshot {snap_id}:")
@@ -385,12 +467,23 @@ if __name__ == "__main__":
             if not target_folder:
                 target_folder = "sample_data"
 
-            res = restore_directory(dir_path_or_name=target_folder, snapshot_id=snap_id)
+            res = restore_directory(dir_path_or_name=target_folder, snapshot_id=snap_id, notify=enable_notify)
+            restored_d = Path(res["restored_directory"])
+            local_orig_dir = BASE_DIR / restored_d.name
+
             print("\n[OK] Khôi phục thư mục thành công!")
             print(f"     - Snapshot ID        : {res['snapshot_id']}")
-            print(f"     - Đường dẫn trong S3 : {res['include_pattern']}")
             print(f"     - Thư mục đã tải về  : {res['restored_directory']}")
             print(f"     - Số lượng tập tin   : {res['restored_files_count']} tệp ({res['restored_files']})")
             print(f"     - Tổng dung lượng    : {res['total_size_bytes']} bytes")
+            if "sns_message_id" in res:
+                print(f"     - SNS Message ID     : {res['sns_message_id']}")
+
+            if local_orig_dir.exists():
+                integrity = verify_restored_integrity(local_orig_dir, restored_d)
+                status_text = "KHỚP 100% (TOÀN VẸN)" if integrity["verified"] else "SAI LỆCH"
+                print(f"     - Kiểm tra SHA-256   : {status_text}")
+                for item in integrity["checked_files"]:
+                    print(f"       * {item['file']}: {item['restored_sha256']}")
     except Exception as e:
-        print(f"\n[LỖI KHÔI PHỤC DỮ LIỆU] {e}")
+        print(f"\n[LỖI KIỂM THỬ] {e}")
