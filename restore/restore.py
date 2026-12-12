@@ -85,7 +85,6 @@ def list_snapshots() -> List[Dict]:
             }
         )
 
-    # Sắp xếp mới nhất lên đầu để người dùng dễ lựa chọn
     snapshots.sort(key=lambda s: s["time"], reverse=True)
     return snapshots
 
@@ -109,12 +108,7 @@ def display_snapshots_table(snapshots: List[Dict]) -> None:
 
 
 def select_snapshot_interactive(snapshots: List[Dict]) -> Optional[Dict]:
-    """
-    Cho phép người dùng lựa chọn phiên bản Snapshot cần khôi phục theo:
-    - Số thứ tự (STT) trong bảng
-    - Mã Short ID / Full ID
-    - Nhấn Enter hoặc nhập 'latest' để chọn phiên bản mới nhất
-    """
+    """Cho phép người dùng lựa chọn phiên bản Snapshot cần khôi phục."""
     if not snapshots:
         return None
 
@@ -132,7 +126,6 @@ def select_snapshot_interactive(snapshots: List[Dict]) -> Optional[Dict]:
             print(f"[OK] Đã chọn phiên bản mới nhất: {selected['short_id']} ({selected['time']})")
             return selected
 
-        # Kiểm tra nhập theo số thứ tự (1, 2, 3...)
         if choice.isdigit():
             idx = int(choice)
             if 1 <= idx <= len(snapshots):
@@ -140,7 +133,6 @@ def select_snapshot_interactive(snapshots: List[Dict]) -> Optional[Dict]:
                 print(f"[OK] Đã chọn Snapshot #{idx}: {selected['short_id']} ({selected['time']})")
                 return selected
 
-        # Kiểm tra nhập theo Short ID hoặc Full ID
         for snap in snapshots:
             if snap["short_id"].lower() == choice.lower() or snap["id"].lower().startswith(choice.lower()):
                 print(f"[OK] Đã chọn Snapshot: {snap['short_id']} ({snap['time']})")
@@ -149,15 +141,59 @@ def select_snapshot_interactive(snapshots: List[Dict]) -> Optional[Dict]:
         print("[CẢNH BÁO] Lựa chọn không hợp lệ. Vui lòng nhập đúng STT hoặc Short ID trong bảng.")
 
 
+def list_files_in_snapshot(snapshot_id: str = "latest") -> List[Dict]:
+    """Liệt kê các tập tin có bên trong một Snapshot bằng lệnh 'restic ls --json'."""
+    load_and_verify_environment()
+    proc = run_restic_command(["ls", snapshot_id, "--json"])
+
+    files: List[Dict] = []
+    for line in proc.stdout.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        node = json.loads(line)
+        if node.get("struct_type") == "node" and node.get("type") == "file":
+            files.append(
+                {
+                    "name": node.get("name", ""),
+                    "path": node.get("path", ""),
+                    "size": node.get("size", 0),
+                }
+            )
+    return files
+
+
+def _normalize_restic_include_pattern(target_path: str) -> str:
+    """
+    Chuẩn hóa đường dẫn tập tin/thư mục đầu vào thành mẫu --include hợp lệ cho Restic trên Windows.
+    - Nếu chỉ nhập tên file (vd: 'baocao.txt') -> '**/baocao.txt'
+    - Nếu nhập đường dẫn Windows (vd: 'D:\\CLOUD\\...\\baocao.txt') -> '/D/CLOUD/.../baocao.txt'
+    """
+    cleaned = target_path.strip().strip('"').strip("'")
+    if not cleaned:
+        raise ValueError("Đường dẫn hoặc tên tập tin cần khôi phục không được để trống.")
+
+    if "/" not in cleaned and "\\" not in cleaned:
+        return f"**/{cleaned}"
+
+    posix_path = cleaned.replace("\\", "/")
+    if len(posix_path) >= 2 and posix_path[1] == ":":
+        drive = posix_path[0]
+        rest = posix_path[2:].lstrip("/")
+        return f"/{drive}/{rest}"
+
+    if not posix_path.startswith("/"):
+        posix_path = "/" + posix_path
+    return posix_path
+
+
 def restore_snapshot(
     snapshot_id: str = "latest",
     target_dir: Optional[str] = None,
     include_paths: Optional[List[str]] = None,
     notify: bool = False,
 ) -> dict:
-    """
-    Khung hàm khôi phục dữ liệu từ kho lưu trữ Restic trên Amazon S3 về máy cục bộ.
-    """
+    """Khung hàm khôi phục dữ liệu từ kho lưu trữ Restic trên Amazon S3 về máy cục bộ."""
     env_info = load_and_verify_environment()
 
     destination = Path(target_dir) if target_dir else DEFAULT_RESTORE_DIR
@@ -203,18 +239,65 @@ def restore_snapshot(
         raise
 
 
+def restore_single_file(
+    file_path_or_name: str,
+    snapshot_id: str = "latest",
+    target_dir: Optional[str] = None,
+    notify: bool = False,
+) -> dict:
+    """
+    Khôi phục một tập tin cụ thể từ Snapshot trên S3 về thư mục đích trên máy cục bộ.
+    """
+    include_pattern = _normalize_restic_include_pattern(file_path_or_name)
+    expected_filename = Path(file_path_or_name.replace("\\", "/")).name
+
+    dest = Path(target_dir) if target_dir else (DEFAULT_RESTORE_DIR / "single_file")
+    result = restore_snapshot(
+        snapshot_id=snapshot_id,
+        target_dir=str(dest),
+        include_paths=[include_pattern],
+        notify=notify,
+    )
+
+    # Xác minh tệp thực tế đã được tải về thư mục đích
+    matched_files = [
+        p for p in dest.rglob("*") if p.is_file() and p.name.lower() == expected_filename.lower()
+    ]
+    if not matched_files:
+        raise FileNotFoundError(
+            f"Không tìm thấy tập tin '{file_path_or_name}' trong Snapshot '{snapshot_id}'."
+        )
+
+    result["restored_file"] = str(matched_files[0].resolve())
+    result["file_size_bytes"] = matched_files[0].stat().st_size
+    result["include_pattern"] = include_pattern
+    return result
+
+
 if __name__ == "__main__":
-    print("=== KIỂM TRA CHỨC NĂNG XEM & CHỌN SNAPSHOT (RESTIC SNAPSHOTS) ===")
+    print("=== KIỂM TRA CHỨC NĂNG KHÔI PHỤC MỘT TẬP TIN CỤ THỂ ===")
     try:
         snaps = list_snapshots()
         chosen = select_snapshot_interactive(snaps)
-        if chosen:
-            print(f"\n-> Thông tin phiên bản đã chọn để khôi phục:")
-            print(f"   - Full ID  : {chosen['id']}")
-            print(f"   - Short ID : {chosen['short_id']}")
-            print(f"   - Thời gian: {chosen['time']}")
-            print(f"   - Đường dẫn: {chosen['paths']}")
-        else:
-            print("\n-> Không có Snapshot nào được chọn.")
+        if not chosen:
+            print("Đã hủy thao tác.")
+            sys.exit(0)
+
+        snap_id = chosen["short_id"]
+        files_in_snap = list_files_in_snapshot(snap_id)
+        print(f"\nDanh sách tập tin hiện có trong Snapshot {snap_id}:")
+        for f in files_in_snap:
+            print(f"  - {f['path']} ({f['size']} bytes)")
+
+        target_file = input("\nNhập tên hoặc đường dẫn tập tin muốn khôi phục (mặc định 'baocao.txt'): ").strip()
+        if not target_file:
+            target_file = "baocao.txt"
+
+        res = restore_single_file(file_path_or_name=target_file, snapshot_id=snap_id)
+        print("\n[OK] Khôi phục tập tin cụ thể thành công!")
+        print(f"     - Snapshot ID     : {res['snapshot_id']}")
+        print(f"     - Mẫu lọc Restic  : {res['include_pattern']}")
+        print(f"     - Tệp đã khôi phục: {res['restored_file']}")
+        print(f"     - Kích thước      : {res['file_size_bytes']} bytes")
     except Exception as e:
-        print(f"[THÔNG BÁO / LỖI] {e}")
+        print(f"\n[LỖI KHÔI PHỤC TẬP TIN] {e}")
