@@ -28,3 +28,4 @@ config.json
 __pycache__/
 *.pyc
 restored_data/
+sample_data/
