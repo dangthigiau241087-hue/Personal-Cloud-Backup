@@ -1,0 +1,7 @@
+Backup test record
+==================
+Purpose: verify that Restic stores multiple file types from one source folder.
+CSV fixture: sample_transactions.csv
+JSON fixture: sample_inventory.json
+Expected result: a new snapshot that lists all fixtures in data/sample_data.
+Classification: synthetic test data; no real credentials or personal records.

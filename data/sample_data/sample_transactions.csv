@@ -1,0 +1,5 @@
+transaction_id,date,description,category,amount,currency
+TX-2001,2026-12-01,Cloud computing textbook,Education,32.00,USD
+TX-2002,2026-12-03,External SSD,Hardware,89.99,USD
+TX-2003,2026-12-05,USB-C cable,Hardware,12.50,USD
+TX-2004,2026-12-08,Cloud lab credit,Cloud,15.00,USD
