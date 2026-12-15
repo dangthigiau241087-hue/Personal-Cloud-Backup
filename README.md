@@ -1,50 +1,30 @@
-# Hệ thống sao lưu dữ liệu cá nhân lên Amazon S3
+# Personal Cloud Backup
 
-Đồ án học phần **Điện toán đám mây** — xây dựng công cụ sao lưu dữ liệu từ máy tính cá nhân lên Amazon S3 bằng **Python** và **Restic**, hỗ trợ mã hóa, quản lý phiên bản, khôi phục và kiểm tra tính toàn vẹn.
+Đồ án môn Điện toán đám mây: sao lưu dữ liệu lên Amazon S3 bằng Python và Restic, quản lý Snapshot, khôi phục và kiểm tra tính toàn vẹn.
 
-> Trạng thái: Module Backup dùng Restic đã được triển khai và chạy thử tạo snapshot trên S3; các module khác đang được phát triển.
+## Thành viên
 
-## Mục tiêu
-
-- Sao lưu thư mục được chọn lên S3 và quản lý các snapshot bằng Restic.
-- Bảo vệ dữ liệu bằng mã hóa; tìm hiểu S3 Versioning, SSE-KMS và Lifecycle.
-- Khôi phục file hoặc thư mục từ snapshot đã chọn.
-- Kiểm tra tính toàn vẹn sau sao lưu và khảo sát cảnh báo SNS nếu môi trường cho phép.
-- Ghi nhận kết quả thử nghiệm và ước tính chi phí lưu trữ.
-
-## Công nghệ dự kiến
-
-Python · Restic · Amazon S3 · AWS KMS · S3 Versioning · S3 Lifecycle · Boto3 · Amazon SNS
-
-Một số dịch vụ có thể bị giới hạn bởi quyền của AWS Academy Learner Lab; nhóm sẽ ghi rõ tính năng nào đã triển khai và kiểm thử thực tế.
-
-## Phân công
-
-| Thành viên | Phụ trách chính |
+| Thành viên | Phụ trách |
 |---|---|
-| Trần Đặng Thị Kim Cương (24110173) | Backup, S3 Storage, snapshot, Lifecycle và phân tích chi phí |
-| Lê Nguyễn Thanh Hiền (24110210) | Restore, Verify, SNS, credentials và kiểm thử bảo mật |
+| Trần Đặng Thị Kim Cương (24110173) | Backup, Snapshot, S3, Scheduler, Lifecycle và chi phí |
+| Lê Nguyễn Thanh Hiền (24110210) | Restore, Verify, SNS, credentials và bảo mật |
 
-Hai thành viên phối hợp tích hợp và kiểm thử toàn hệ thống. Lịch sử commit và Pull Request ghi nhận quá trình đóng góp.
+## Cài đặt và cấu hình (Git Bash)
 
-## Cấu trúc dự án
-
-Nhóm sẽ bổ sung mã nguồn theo từng giai đoạn vào các thư mục **config/**, **backup/**, **restore/**, **security/**, **verification/**, **notification/**, **monitoring/** và **tests/**. Tài liệu tiến độ, báo cáo tuần và minh chứng được lưu trong [docs/](docs/README.md).
-
-## Chạy và kiểm thử (Git Bash)
-
-Mở Git Bash tại thư mục gốc dự án.
-
-### 1. Chuẩn bị một lần
+Chạy tại thư mục gốc:
 
 ```bash
 py -m pip install -r requirements.txt
 test -f config.json || cp config.example.json config.json
+restic version
 ```
 
-Restic CLI cần được cài riêng và có trong `PATH` (`restic version` để kiểm tra); `pip install` không cài Restic. Repository của dự án đã được khởi tạo, không chạy `restic init` lại. Giữ region, bucket và prefix trong `config.json` khớp với repository.
+Restic là chương trình CLI, cần cài riêng và có trong `PATH`. Điền `aws_region`, `s3_bucket`, `s3_prefix` và `restic_password` trong `config.json`. Mật khẩu phải khớp với repository đã khởi tạo; không chạy `restic init` lại.
 
-AWS credentials Learner Lab phải còn hạn. Có thể đặt chúng trong `~/.aws/credentials`; nếu dùng cách đó thì bỏ qua ba dòng export AWS bên dưới. Nếu chưa lưu vào file, export trong cùng cửa sổ Git Bash (thay placeholder bằng giá trị thật, không chạy nguyên placeholder):
+AWS Learner Lab credentials phải còn hạn. Dùng một trong hai cách:
+
+- Lưu Access Key ID, Secret Access Key và Session Token vào `~/.aws/credentials` dưới profile `[default]`.
+- Hoặc export trong cùng cửa sổ Git Bash:
 
 ```bash
 export AWS_ACCESS_KEY_ID="<access-key-id>"
@@ -52,34 +32,58 @@ export AWS_SECRET_ACCESS_KEY="<secret-access-key>"
 export AWS_SESSION_TOKEN="<session-token>"
 ```
 
-Các lệnh Python tự đọc region, bucket, prefix và password từ `config.json`, rồi dựng repository URL. Vì vậy không cần export `AWS_DEFAULT_REGION`, `RESTIC_REPOSITORY` hoặc `RESTIC_PASSWORD`. Chỉ cần AWS credentials còn hạn, qua biến môi trường hoặc `~/.aws/credentials`. AWS keys/session token/password là bí mật; không commit, gửi chat hay chụp màn hình chúng.
+Thay placeholder bằng credentials thật. Các lệnh Python tự đọc region, bucket, prefix và Restic password từ `config.json`; không cần export `AWS_DEFAULT_REGION`, `RESTIC_REPOSITORY` hoặc `RESTIC_PASSWORD`.
 
-### 2. Test tự động (không kết nối AWS)
+## Kiểm thử
+
+### Test tự động (không gọi AWS)
 
 ```bash
-py -m py_compile backup/backup.py backup/snapshot.py
-py -m unittest discover -s tests -p 'test_backup_snapshot.py' -v
+py -m py_compile backup/backup.py backup/snapshot.py backup/scheduler.py
+py -m unittest discover -s tests -v
 ```
 
-Kết quả mong đợi: `Ran 7 tests` và `OK`.
+Kết quả mong đợi: `Ran 9 tests` và `OK`.
 
-### 3. Test thật Backup và Snapshot trên S3
+### Test thật trên S3
 
-Dùng thư mục dữ liệu mẫu, không chứa dữ liệu cá nhân:
+Dùng dữ liệu mẫu, không chứa dữ liệu cá nhân:
 
 ```bash
 py -m backup.backup data/sample_data
 py -m backup.snapshot --list
 ```
 
-Backup thành công sẽ in kết quả Restic lưu snapshot; lệnh thứ hai phải hiện snapshot vừa tạo. Không cần chạy lệnh Restic trực tiếp để kiểm tra hai task này.
+Snapshot mới phải xuất hiện trong danh sách. Để xem file đã lưu và kiểm tra repository:
 
-Backup thật ghi dữ liệu lên S3 và có thể phát sinh phí. Nếu AWS credentials hết hạn, cập nhật lại từ Learner Lab rồi chạy lại test thật.
+```bash
+restic -r s3:s3.us-east-1.amazonaws.com/personal-cloud-backup-24110173/restic-repo ls latest
+restic -r s3:s3.us-east-1.amazonaws.com/personal-cloud-backup-24110173/restic-repo check
+cat reports/backup_log.txt
+```
 
-## An toàn thông tin
+Nếu Restic hỏi mật khẩu, nhập `restic_password` từ `config.json`. `restic check` thành công sẽ báo `no errors were found`. Các lệnh này dùng AWS credentials hiện có trong biến môi trường hoặc `~/.aws/credentials`.
 
-Repo này công khai. Không đưa lên GitHub AWS access key, secret key, session token, mật khẩu Restic, dữ liệu cá nhân, bản sao lưu thật hoặc log chưa rà soát. Khi thử nghiệm, chỉ dùng dữ liệu không nhạy cảm và che thông tin nhạy cảm trong ảnh minh chứng.
+### Windows Task Scheduler
 
-## Báo cáo và tiến độ
+Chạy thử chương trình và ghi log:
 
-Xem [docs/README.md](docs/README.md) để biết cách sắp xếp báo cáo tuần, worklog và minh chứng.
+```bash
+py -m backup.scheduler --source data/sample_data
+```
+
+Trong Task Scheduler, tạo Trigger theo lịch mong muốn và Action:
+
+- **Program/script:** đường dẫn đầy đủ tới `py.exe` (tìm bằng `where.exe py`)
+- **Arguments:** `-m backup.scheduler --source data/sample_data`
+- **Start in:** thư mục gốc dự án
+
+Task phải chạy dưới tài khoản Windows có `config.json` và AWS credentials hợp lệ. Biến export trong Git Bash không tự được chuyển sang Task Scheduler. Kết quả được ghi nối tiếp vào `reports/backup_log.txt`.
+
+Backup thật ghi dữ liệu lên S3 và có thể phát sinh phí. Khi credentials Learner Lab hết hạn, cập nhật lại trước khi chạy.
+
+## Bảo mật và tài liệu
+
+Không commit `config.json`, AWS credentials, Restic password hoặc log chưa rà soát. Không đưa credentials vào ảnh chụp.
+
+Báo cáo tuần và tài liệu dự án nằm trong [docs/](docs/README.md).
