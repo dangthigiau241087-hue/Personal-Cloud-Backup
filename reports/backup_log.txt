@@ -1,1 +1,7 @@
 Nhật ký sao lưu sẽ được ghi tại đây. Không ghi thông tin xác thực AWS hoặc dữ liệu cá nhân vào tệp này.
+[2026-12-15T23:50:50+07:00] Bắt đầu sao lưu: data/sample_data
+[2026-12-15T23:50:59+07:00] THÀNH CÔNG: using parent snapshot 9a0132ee | Files:           0 new,     0 changed,     4 unmodified | Dirs:            0 new,     0 changed,     5 unmodified | Added to the repository: 0 B   (0 B   stored) | processed 4 files, 1.193 KiB in 0:04 | snapshot dfc5c39a saved
+[2026-12-16T00:17:51+07:00] Bắt đầu sao lưu: data/sample_data
+[2026-12-16T00:17:57+07:00] Bắt đầu sao lưu: data/sample_data
+[2026-12-16T00:18:14+07:00] THÀNH CÔNG: using parent snapshot dfc5c39a | Files:           0 new,     0 changed,     4 unmodified | Dirs:            0 new,     0 changed,     5 unmodified | Added to the repository: 0 B   (0 B   stored) | processed 4 files, 1.193 KiB in 0:07 | snapshot d3cf3683 saved
+[2026-12-16] KIỂM TRA: restic ls latest xác nhận 4 tệp trong snapshot d3cf3683; restic check: no errors were found.
