@@ -1,78 +1,159 @@
-"""Sao lưu thư mục cục bộ lên repository Restic lưu trữ trên Amazon S3."""
+from __future__ import annotations
 
+import argparse
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
-from typing import Dict, Mapping, Optional, Union
+from typing import Mapping, Sequence
 from urllib.parse import quote
 
 
-def backup_directory(
-    source_directory: Union[str, os.PathLike[str]],
+DEFAULT_BUCKET = "personal-cloud-backup-24110173"
+DEFAULT_REGION = "us-east-1"
+DEFAULT_PREFIX = "restic-repo"
+
+
+def load_backup_settings(
+    bucket_name: str | None = None,
+    region_name: str | None = None,
+    s3_prefix: str | None = None,
+) -> tuple[str, str, str]:
+    """Đọc cấu hình dự án, xác thực AWS và trả về thông tin repository."""
+    from security.credentials import load_and_verify_environment, load_project_config
+
+    config = load_project_config()
+    bucket = (
+        bucket_name
+        if bucket_name is not None
+        else config.get("s3_bucket", DEFAULT_BUCKET)
+    )
+    region = (
+        region_name
+        if region_name is not None
+        else config.get("aws_region", DEFAULT_REGION)
+    )
+    prefix = (
+        s3_prefix
+        if s3_prefix is not None
+        else config.get("s3_prefix", DEFAULT_PREFIX)
+    )
+    build_repository_url(bucket, region, prefix)
+    load_and_verify_environment()
+    return bucket, region, prefix
+
+
+def build_repository_url(
     bucket_name: str,
-    region_name: str,
-    s3_prefix: str = "",
-    restic_executable: str = "restic",
-    env_overrides: Optional[Mapping[str, str]] = None,
-) -> subprocess.CompletedProcess:
-    """Tạo snapshot Restic từ thư mục cục bộ và lưu vào repository S3.
-
-    Repository phải được khởi tạo trước; bucket cần bật mặc định SSE-KMS nếu
-    yêu cầu mã hóa phía S3. AWS credentials được đọc từ biến môi trường hoặc
-    shared credentials file. Mật khẩu Restic phải được cung cấp qua
-    RESTIC_PASSWORD, RESTIC_PASSWORD_FILE hoặc RESTIC_PASSWORD_COMMAND.
-
-    Trả về kết quả tiến trình Restic. Phát sinh ValueError nếu tham số không
-    hợp lệ hoặc thiếu cấu hình mật khẩu; CalledProcessError nếu Restic thất bại.
-    """
-    source_path = Path(source_directory).expanduser()
-    if not source_path.exists():
-        raise FileNotFoundError("Không tìm thấy thư mục nguồn: {}".format(source_path))
-    if not source_path.is_dir():
-        raise NotADirectoryError("Đường dẫn nguồn không phải thư mục: {}".format(source_path))
-
-    if not bucket_name or not bucket_name.strip() or "/" in bucket_name or "\\" in bucket_name:
-        raise ValueError("bucket_name phải là tên S3 bucket hợp lệ.")
-    if not region_name or not re.fullmatch(r"[a-z0-9-]+", region_name.strip()):
-        raise ValueError("region_name phải là tên AWS Region hợp lệ.")
-    if "\\" in s3_prefix:
-        raise ValueError("s3_prefix chỉ được dùng dấu '/' làm dấu phân cách.")
-
+    region_name: str = DEFAULT_REGION,
+    s3_prefix: str = DEFAULT_PREFIX,
+) -> str:
+    bucket = bucket_name.strip()
     region = region_name.strip()
-    prefix = quote(s3_prefix.strip("/"), safe="/-_.~")
-    repository = "s3:s3.{}.amazonaws.com/{}".format(region, bucket_name.strip())
-    if prefix:
-        repository = "{}/{}".format(repository, prefix)
+    prefix = s3_prefix.strip().strip("/")
+    if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", bucket):
+        raise ValueError("Tên S3 bucket không hợp lệ.")
+    if not re.fullmatch(r"[a-z0-9-]+", region):
+        raise ValueError("Tên AWS Region không hợp lệ.")
+    if "\\" in prefix:
+        raise ValueError("S3 prefix chỉ được phân cách bằng '/'.")
 
-    child_env: Dict[str, str] = os.environ.copy()
-    if env_overrides is not None:
-        child_env.update(env_overrides)
-    child_env["AWS_DEFAULT_REGION"] = region
+    base = f"s3:s3.{region}.amazonaws.com/{bucket}"
+    return f"{base}/{quote(prefix, safe='/-_.~')}" if prefix else base
 
-    password_settings = (
+
+def build_restic_env(
+    region_name: str = DEFAULT_REGION,
+    env_overrides: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    env = os.environ.copy()
+    env["AWS_DEFAULT_REGION"] = region_name.strip()
+    if env_overrides:
+        env.update(env_overrides)
+
+    password_names = (
         "RESTIC_PASSWORD",
         "RESTIC_PASSWORD_FILE",
         "RESTIC_PASSWORD_COMMAND",
     )
-    if not any(child_env.get(name) for name in password_settings):
-        raise ValueError(
-            "Cần cấu hình RESTIC_PASSWORD, RESTIC_PASSWORD_FILE hoặc "
-            "RESTIC_PASSWORD_COMMAND để tránh yêu cầu nhập mật khẩu tương tác."
-        )
+    if not any(env.get(name) for name in password_names):
+        raise ValueError("Thiếu mật khẩu Restic.")
+    return env
+
+
+def validate_source_dir(source_directory: str | os.PathLike[str]) -> Path:
+    source = Path(source_directory).expanduser()
+    if not source.exists():
+        raise FileNotFoundError(f"Không tìm thấy thư mục nguồn: {source}")
+    if not source.is_dir():
+        raise NotADirectoryError(f"Đường dẫn nguồn không phải thư mục: {source}")
+    return source.resolve()
+
+
+def backup_directory(
+    source_directory: str | os.PathLike[str],
+    bucket_name: str | None = None,
+    region_name: str | None = None,
+    s3_prefix: str | None = None,
+    restic_executable: str = "restic",
+    env_overrides: Mapping[str, str] | None = None,
+    tags: Sequence[str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    source = validate_source_dir(source_directory)
+    restic = shutil.which(restic_executable)
+    if not restic:
+        raise FileNotFoundError("Không tìm thấy lệnh 'restic' trong PATH.")
+    bucket_name, region_name, s3_prefix = load_backup_settings(
+        bucket_name, region_name, s3_prefix
+    )
 
     command = [
-        restic_executable,
+        restic,
         "--repo",
-        repository,
+        build_repository_url(bucket_name, region_name, s3_prefix),
         "backup",
-        "--",
-        str(source_path.resolve()),
     ]
+    for tag in tags or ():
+        if tag.strip():
+            command.extend(["--tag", tag.strip()])
+    command.extend(["--", str(source)])
+
     return subprocess.run(
         command,
         check=True,
         capture_output=True,
         text=True,
-        env=child_env,
+        encoding="utf-8",
+        errors="replace",
+        env=build_restic_env(region_name, env_overrides),
     )
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Create Restic snapshot")
+    parser.add_argument("source")
+    parser.add_argument("--bucket")
+    parser.add_argument("--region")
+    parser.add_argument("--prefix")
+    parser.add_argument("--tag", action="append", default=[], dest="tags")
+    args = parser.parse_args()
+
+    try:
+        result = backup_directory(
+            args.source,
+            args.bucket,
+            args.region,
+            args.prefix,
+            tags=args.tags,
+        )
+        print(result.stdout.strip())
+    except (FileNotFoundError, NotADirectoryError, ValueError) as exc:
+        parser.error(str(exc))
+    except subprocess.CalledProcessError as exc:
+        detail = (exc.stderr or exc.stdout or "").strip()
+        parser.exit(1, f"[LỖI] {detail}\n")
+
+
+if __name__ == "__main__":
+    main()
