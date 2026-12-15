@@ -21,3 +21,11 @@ restic-password*
 venv/
 __pycache__/
 *.py[cod]
+
+
+config.json
+.env
+__pycache__/
+*.pyc
+restored_data/
+sample_data/
