@@ -31,42 +31,50 @@ Hai thành viên phối hợp tích hợp và kiểm thử toàn hệ thống. L
 
 Nhóm sẽ bổ sung mã nguồn theo từng giai đoạn vào các thư mục **config/**, **backup/**, **restore/**, **security/**, **verification/**, **notification/**, **monitoring/** và **tests/**. Tài liệu tiến độ, báo cáo tuần và minh chứng được lưu trong [docs/](docs/README.md).
 
-## Bắt đầu
+## Chạy và kiểm thử (Git Bash)
 
-### Chạy thử module Backup trên Git Bash
+Mở Git Bash tại thư mục gốc dự án.
 
-Chạy tại thư mục gốc trong Git Bash. Điền credentials còn hạn; không commit các giá trị thật.
+### 1. Chuẩn bị một lần
 
 ```bash
-export AWS_ACCESS_KEY_ID="<access-key>"
-export AWS_SECRET_ACCESS_KEY="<secret-key>"
+py -m pip install -r requirements.txt
+test -f config.json || cp config.example.json config.json
+```
+
+Restic CLI cần được cài riêng và có trong `PATH` (`restic version` để kiểm tra); `pip install` không cài Restic. Repository của dự án đã được khởi tạo, không chạy `restic init` lại. Giữ region, bucket và prefix trong `config.json` khớp với repository.
+
+AWS credentials Learner Lab phải còn hạn. Có thể đặt chúng trong `~/.aws/credentials`; nếu dùng cách đó thì bỏ qua ba dòng export AWS bên dưới. Nếu chưa lưu vào file, export trong cùng cửa sổ Git Bash (thay placeholder bằng giá trị thật, không chạy nguyên placeholder):
+
+```bash
+export AWS_ACCESS_KEY_ID="<access-key-id>"
+export AWS_SECRET_ACCESS_KEY="<secret-access-key>"
 export AWS_SESSION_TOKEN="<session-token>"
-export AWS_DEFAULT_REGION="us-east-1"
-export RESTIC_REPOSITORY="s3:s3.us-east-1.amazonaws.com/personal-cloud-backup-24110173/restic-repo"
-export RESTIC_PASSWORD="<mat_khau_restic>"
 ```
 
-`RESTIC_PASSWORD` phải giống mật khẩu đã khởi tạo repository. Repository `restic-repo` hiện tại đã khởi tạo; không chạy `restic init` lại. Mỗi lần test, chạy lại lệnh backup và xác minh bên dưới; chỉ cập nhật AWS credentials khi Learner Lab cấp thông tin mới.
+Các lệnh Python tự đọc region, bucket, prefix và password từ `config.json`, rồi dựng repository URL. Vì vậy không cần export `AWS_DEFAULT_REGION`, `RESTIC_REPOSITORY` hoặc `RESTIC_PASSWORD`. Chỉ cần AWS credentials còn hạn, qua biến môi trường hoặc `~/.aws/credentials`. AWS keys/session token/password là bí mật; không commit, gửi chat hay chụp màn hình chúng.
 
-Thư mục `data/sample_data` có ba file giả lập (CSV, JSON, TXT) để kiểm tra các loại file:
+### 2. Test tự động (không kết nối AWS)
 
 ```bash
-py - <<'PY'
-from backup.backup import backup_directory
-
-result = backup_directory("data/sample_data", "personal-cloud-backup-24110173", "us-east-1", "restic-repo")
-print(result.stdout or result.stderr or "")
-PY
+py -m py_compile backup/backup.py backup/snapshot.py
+py -m unittest discover -s tests -p 'test_backup_snapshot.py' -v
 ```
 
-Thấy `snapshot ... saved` là backup thành công. `restic ls latest` sẽ liệt kê ba file. Xác minh:
+Kết quả mong đợi: `Ran 7 tests` và `OK`.
+
+### 3. Test thật Backup và Snapshot trên S3
+
+Dùng thư mục dữ liệu mẫu, không chứa dữ liệu cá nhân:
 
 ```bash
-restic --repo "$RESTIC_REPOSITORY" snapshots
-restic --repo "$RESTIC_REPOSITORY" ls latest
+py -m backup.backup data/sample_data
+py -m backup.snapshot --list
 ```
 
-Backup ghi dữ liệu thật lên S3 và có thể phát sinh phí.
+Backup thành công sẽ in kết quả Restic lưu snapshot; lệnh thứ hai phải hiện snapshot vừa tạo. Không cần chạy lệnh Restic trực tiếp để kiểm tra hai task này.
+
+Backup thật ghi dữ liệu lên S3 và có thể phát sinh phí. Nếu AWS credentials hết hạn, cập nhật lại từ Learner Lab rồi chạy lại test thật.
 
 ## An toàn thông tin
 
