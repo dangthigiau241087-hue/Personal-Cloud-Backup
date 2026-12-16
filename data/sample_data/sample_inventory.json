@@ -1,0 +1,28 @@
+{
+  "dataset": "sample-office-inventory",
+  "as_of": "2026-12-15",
+  "items": [
+    {
+      "asset_id": "ASSET-001",
+      "item": "External SSD",
+      "category": "Storage",
+      "quantity": 1,
+      "condition": "good"
+    },
+    {
+      "asset_id": "ASSET-002",
+      "item": "USB-C cable",
+      "category": "Accessory",
+      "quantity": 2,
+      "condition": "good"
+    },
+    {
+      "asset_id": "ASSET-003",
+      "item": "Laptop stand",
+      "category": "Office",
+      "quantity": 1,
+      "condition": "good"
+    }
+  ],
+  "synthetic_data": true
+}
