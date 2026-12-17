@@ -1,0 +1,37 @@
+=== LOG KIEM THU KHOI PHUC DU LIEU (RESTORE) & DOI CHIEU SHA-256 ===
+Thoi gian chay : 2026-12-17T16:30:57+07:00
+Nhanh Git      : develop
+Region         : us-east-1
+Restic Repo    : s3:s3.us-east-1.amazonaws.com/personal-cloud-backup-522027339055/restic-repo
+Snapshot ID    : 9028afcc (2026-12-16 10:41:49)
+Luu y bao mat  : Khong ghi AWS Credentials, Session Token hay RESTIC_PASSWORD vao log.
+
+--- [CASE 1] KHOI PHUC MOT TAP TIN CU THE ---
+Doi tuong      : backup_test_notes.txt
+Include pattern: **/backup_test_notes.txt
+Trang thai     : SUCCESS (352 bytes)
+Duong dan dich : D:\CLOUD\CUOIKY\Personal-Cloud-Backup\restored_data\single_file\D\CLOUD\CUOIKY\Personal-Cloud-Backup\data\sample_data\backup_test_notes.txt
+Ket qua SHA-256: KHOP 100% (TOAN VEN)
+  * backup_test_notes.txt [MATCH]
+    - Original SHA-256: 09c6c4301ce185df1b8b0557f8f7ef33121966ccb21ae507b892440d40acf1e3
+    - Restored SHA-256: 09c6c4301ce185df1b8b0557f8f7ef33121966ccb21ae507b892440d40acf1e3
+
+--- [CASE 2] KHOI PHUC THU MUC & GUI THONG BAO SNS ---
+Doi tuong      : sample_data
+Include pattern: /D/CLOUD/CUOIKY/Personal-Cloud-Backup/data/sample_data
+Trang thai     : SUCCESS (4 tep, 1222 bytes)
+Duong dan dich : D:\CLOUD\CUOIKY\Personal-Cloud-Backup\restored_data\directory\D\CLOUD\CUOIKY\Personal-Cloud-Backup\data\sample_data
+SNS Message ID : ff0968be-5e1a-5da5-a4d8-0b23f03f1da3
+Ket qua SHA-256: KHOP 100% (TOAN VEN) (4 tep)
+  * .gitkeep [MATCH]
+    - Original SHA-256: 7eb70257593da06f682a3ddda54a9d260d4fc514f645237f5ca74b08f8da61a6
+    - Restored SHA-256: 7eb70257593da06f682a3ddda54a9d260d4fc514f645237f5ca74b08f8da61a6
+  * backup_test_notes.txt [MATCH]
+    - Original SHA-256: 09c6c4301ce185df1b8b0557f8f7ef33121966ccb21ae507b892440d40acf1e3
+    - Restored SHA-256: 09c6c4301ce185df1b8b0557f8f7ef33121966ccb21ae507b892440d40acf1e3
+  * sample_inventory.json [MATCH]
+    - Original SHA-256: 72f1096a48ab4b70b8f7d586003d5c64d62a26c953f9a33a741df91899c7cab3
+    - Restored SHA-256: 72f1096a48ab4b70b8f7d586003d5c64d62a26c953f9a33a741df91899c7cab3
+  * sample_transactions.csv [MATCH]
+    - Original SHA-256: eaf819d1563e1fd643961dfffd8182adb5fa2ea6fedaaa752db9c781a73c4196
+    - Restored SHA-256: eaf819d1563e1fd643961dfffd8182adb5fa2ea6fedaaa752db9c781a73c4196

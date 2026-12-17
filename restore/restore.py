@@ -7,7 +7,6 @@ import sys
 from pathlib import Path
 from typing import Dict, List, Optional
 
-# Đảm bảo import được các module từ thư mục gốc dự án
 BASE_DIR = Path(__file__).resolve().parent.parent
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
@@ -30,10 +29,7 @@ def check_restic_installed() -> str:
 
 
 def run_restic_command(args: List[str]) -> subprocess.CompletedProcess:
-    """
-    Hàm lõi gọi tiến trình Restic CLI qua subprocess với đầy đủ biến môi trường
-    AWS & RESTIC đã được nạp từ security/credentials.py.
-    """
+    """Hàm lõi gọi tiến trình Restic CLI qua subprocess với biến môi trường đã nạp."""
     check_restic_installed()
     cmd = ["restic"] + args
 
@@ -63,10 +59,7 @@ def calculate_sha256(file_path: Path) -> str:
 
 
 def verify_restored_integrity(original_path: Path, restored_path: Path) -> Dict:
-    """
-    Đối chiếu tính toàn vẹn (số lượng tệp, dung lượng, mã băm SHA-256)
-    giữa dữ liệu gốc trên máy và dữ liệu vừa khôi phục từ Amazon S3.
-    """
+    """Đối chiếu tính toàn vẹn (mã băm SHA-256) giữa dữ liệu gốc và dữ liệu đã khôi phục."""
     if not original_path.exists():
         return {
             "verified": False,
@@ -351,16 +344,28 @@ def restore_single_file(
         notify=notify,
     )
 
-    matched_files = [
-        p for p in dest.rglob("*") if p.is_file() and p.name.lower() == expected_filename.lower()
-    ]
-    if not matched_files:
-        raise FileNotFoundError(
-            f"Không tìm thấy tập tin '{file_path_or_name}' trong Snapshot '{snapshot_id}'."
-        )
+    exact_candidate = None
+    if "*" not in include_pattern:
+        parts = [part for part in include_pattern.replace("\\", "/").split("/") if part]
+        if parts:
+            candidate = dest.joinpath(*parts)
+            if candidate.exists() and candidate.is_file():
+                exact_candidate = candidate
 
-    result["restored_file"] = str(matched_files[0].resolve())
-    result["file_size_bytes"] = matched_files[0].stat().st_size
+    if exact_candidate is not None:
+        restored_file_path = exact_candidate
+    else:
+        matched_files = [
+            p for p in dest.rglob("*") if p.is_file() and p.name.lower() == expected_filename.lower()
+        ]
+        if not matched_files:
+            raise FileNotFoundError(
+                f"Không tìm thấy tập tin '{file_path_or_name}' trong Snapshot '{snapshot_id}'."
+            )
+        restored_file_path = max(matched_files, key=lambda p: len(p.parts))
+
+    result["restored_file"] = str(restored_file_path.resolve())
+    result["file_size_bytes"] = restored_file_path.stat().st_size
     result["include_pattern"] = include_pattern
     return result
 
@@ -393,15 +398,26 @@ def restore_directory(
         notify=notify,
     )
 
-    matched_dirs = [
-        p for p in dest.rglob("*") if p.is_dir() and p.name.lower() == expected_dirname.lower()
-    ]
-    if not matched_dirs:
-        raise FileNotFoundError(
-            f"Không tìm thấy thư mục '{dir_path_or_name}' trong Snapshot '{snapshot_id}'."
-        )
+    exact_candidate = None
+    if "*" not in include_pattern:
+        parts = [part for part in include_pattern.replace("\\", "/").split("/") if part]
+        if parts:
+            candidate = dest.joinpath(*parts)
+            if candidate.exists() and candidate.is_dir():
+                exact_candidate = candidate
 
-    restored_dir_path = matched_dirs[0]
+    if exact_candidate is not None:
+        restored_dir_path = exact_candidate
+    else:
+        matched_dirs = [
+            p for p in dest.rglob("*") if p.is_dir() and p.name.lower() == expected_dirname.lower()
+        ]
+        if not matched_dirs:
+            raise FileNotFoundError(
+                f"Không tìm thấy thư mục '{dir_path_or_name}' trong Snapshot '{snapshot_id}'."
+            )
+        restored_dir_path = max(matched_dirs, key=lambda p: len(p.parts))
+
     restored_files = [f for f in restored_dir_path.rglob("*") if f.is_file()]
     total_size = sum(f.stat().st_size for f in restored_files)
 
@@ -437,13 +453,15 @@ if __name__ == "__main__":
             for f in files_in_snap:
                 print(f"  - {f['path']} ({f['size']} bytes)")
 
-            target_file = input("\nNhập tên hoặc đường dẫn tập tin muốn khôi phục (mặc định 'baocao.txt'): ").strip()
-            if not target_file:
-                target_file = "baocao.txt"
+            target_file = input("\nNhập tên hoặc đường dẫn tập tin muốn khôi phục: ").strip()
+            if not target_file and files_in_snap:
+                target_file = files_in_snap[0]["name"]
 
             res = restore_single_file(file_path_or_name=target_file, snapshot_id=snap_id, notify=enable_notify)
             restored_p = Path(res["restored_file"])
-            local_orig = BASE_DIR / "sample_data" / restored_p.name
+            local_orig = BASE_DIR / "data" / "sample_data" / restored_p.name
+            if not local_orig.exists():
+                local_orig = BASE_DIR / "sample_data" / restored_p.name
 
             print("\n[OK] Khôi phục tập tin cụ thể thành công!")
             print(f"     - Snapshot ID     : {res['snapshot_id']}")
@@ -469,7 +487,9 @@ if __name__ == "__main__":
 
             res = restore_directory(dir_path_or_name=target_folder, snapshot_id=snap_id, notify=enable_notify)
             restored_d = Path(res["restored_directory"])
-            local_orig_dir = BASE_DIR / restored_d.name
+            local_orig_dir = BASE_DIR / "data" / restored_d.name
+            if not local_orig_dir.exists():
+                local_orig_dir = BASE_DIR / restored_d.name
 
             print("\n[OK] Khôi phục thư mục thành công!")
             print(f"     - Snapshot ID        : {res['snapshot_id']}")
