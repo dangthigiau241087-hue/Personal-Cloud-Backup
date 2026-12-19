@@ -61,17 +61,43 @@ def interpret_exit_code(exit_code: int) -> str:
     )
 
 
+def _notify_verify_failure(result: Dict[str, Any]) -> None:
+    """Gửi cảnh báo qua Amazon SNS khi kiểm tra thất bại (không che lỗi gốc)."""
+    subject = f"[Cloud Backup] ALERT: Verify FAILED ({result['mode']}, code {result['exit_code']})"
+    detail = _redact_secrets(result["error_message"] or result["summary"])[:1500]
+    message = (
+        "CANH BAO: KIEM TRA TOAN VEN REPOSITORY THAT BAI\n"
+        f"Chế độ kiểm tra : {result['mode']}\n"
+        f"Câu lệnh        : {result['command'] or '(Chưa chạy)'}\n"
+        f"Mã thoát        : {result['exit_code']}\n"
+        f"Thời gian chạy  : {result['duration_seconds']} giây\n"
+        f"Đánh giá        : {result['summary']}\n\n"
+        f"Chi tiết lỗi:\n{detail}"
+    )
+
+    try:
+        from notification.notification import send_sns_notification
+
+        result["sns_message_id"] = send_sns_notification(subject, message)
+        result["alert_sent"] = True
+    except Exception as exc:
+        result["alert_sent"] = False
+        result["alert_error"] = _redact_secrets(f"{type(exc).__name__}: {exc}")
+
+
 def verify_repository(
     retry_lock: str = "2m",
     with_cache: bool = False,
     read_data: bool = False,
     read_data_subset: Optional[str] = None,
+    notify_on_failure: bool = True,
 ) -> Dict[str, Any]:
     """
     Chạy lệnh 'restic check' để kiểm tra tính toàn vẹn repository trên S3.
     - Mặc định (read_data=False): chỉ kiểm tra cấu trúc (dùng sau mỗi lần backup).
     - read_data=True: tải và kiểm tra toàn bộ dữ liệu gốc (chạy định kỳ).
     - read_data_subset: chỉ kiểm tra một phần dữ liệu (vd: '1/7' hoặc '10%').
+    - notify_on_failure=True: tự động gửi cảnh báo Amazon SNS khi thất bại.
     """
     started_at = datetime.now().astimezone()
     start_perf = time.perf_counter()
@@ -97,6 +123,9 @@ def verify_repository(
         "stdout": "",
         "stderr": "",
         "error_message": "",
+        "alert_sent": False,
+        "sns_message_id": "",
+        "alert_error": "",
     }
 
     try:
@@ -163,8 +192,10 @@ def verify_repository(
         result["summary"] = f"Không thể thực thi kiểm tra repository ({type(exc).__name__})."
         result["error_message"] = _redact_secrets(str(exc))
 
-    finally:
-        result["duration_seconds"] = round(time.perf_counter() - start_perf, 2)
+    result["duration_seconds"] = round(time.perf_counter() - start_perf, 2)
+
+    if not result["ok"] and notify_on_failure:
+        _notify_verify_failure(result)
 
     return result
 
@@ -179,6 +210,14 @@ def print_verify_report(result: Dict[str, Any]) -> None:
     print(f"Trạng thái        : {result['status']} (exit code: {result['exit_code']})")
     print(f"Thời gian chạy    : {result['duration_seconds']} giây")
     print(f"Đánh giá          : {result['summary']}")
+
+    if not result["ok"]:
+        if result.get("alert_sent"):
+            print(f"Cảnh báo SNS      : ĐÃ GỬI (Message ID: {result['sns_message_id']})")
+        elif result.get("alert_error"):
+            print(f"Cảnh báo SNS      : THẤT BẠI ({result['alert_error']})")
+        else:
+            print("Cảnh báo SNS      : BỎ QUA")
 
     if result["stdout"]:
         print("\n--- STDOUT ---")
@@ -217,6 +256,11 @@ def main() -> None:
         action="store_true",
         help="Dùng lại thư mục cache sẵn có.",
     )
+    parser.add_argument(
+        "--no-notify",
+        action="store_true",
+        help="Không gửi cảnh báo Amazon SNS khi kiểm tra thất bại.",
+    )
     args = parser.parse_args()
 
     verify_result = verify_repository(
@@ -224,6 +268,7 @@ def main() -> None:
         with_cache=args.with_cache,
         read_data=args.read_data,
         read_data_subset=args.read_data_subset,
+        notify_on_failure=not args.no_notify,
     )
     print_verify_report(verify_result)
 
