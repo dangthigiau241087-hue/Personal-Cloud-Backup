@@ -1,3 +1,4 @@
+import argparse
 import os
 import shutil
 import subprocess
@@ -5,7 +6,7 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 if str(BASE_DIR) not in sys.path:
@@ -63,18 +64,30 @@ def interpret_exit_code(exit_code: int) -> str:
 def verify_repository(
     retry_lock: str = "2m",
     with_cache: bool = False,
+    read_data: bool = False,
+    read_data_subset: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
-    Chạy lệnh 'restic check' để kiểm tra tính toàn vẹn cấu trúc repository trên S3.
-    Trả về dictionary chuẩn để tái sử dụng cho Backup, SNS và Logging ở các nhiệm vụ sau.
+    Chạy lệnh 'restic check' để kiểm tra tính toàn vẹn repository trên S3.
+    - Mặc định (read_data=False): chỉ kiểm tra cấu trúc (dùng sau mỗi lần backup).
+    - read_data=True: tải và kiểm tra toàn bộ dữ liệu gốc (chạy định kỳ).
+    - read_data_subset: chỉ kiểm tra một phần dữ liệu (vd: '1/7' hoặc '10%').
     """
     started_at = datetime.now().astimezone()
     start_perf = time.perf_counter()
+    subset = read_data_subset.strip() if read_data_subset else ""
+
+    if read_data:
+        mode = "full_data_check"
+    elif subset:
+        mode = f"subset_data_check ({subset})"
+    else:
+        mode = "structure_check"
 
     result: Dict[str, Any] = {
         "ok": False,
         "status": "FAILED",
-        "mode": "structure_check",
+        "mode": mode,
         "timestamp": started_at.isoformat(timespec="seconds"),
         "duration_seconds": 0.0,
         "repository": "",
@@ -87,23 +100,28 @@ def verify_repository(
     }
 
     try:
-        # 1. Nạp cấu hình từ config.json và xác thực AWS STS
+        if read_data and subset:
+            raise ValueError(
+                "Không thể dùng đồng thời --read-data và --read-data-subset."
+            )
+
         env_info = load_and_verify_environment()
         result["repository"] = env_info["restic_repository"]
 
-        # 2. Kiểm tra Restic CLI sẵn sàng
         check_restic_installed()
 
-        # 3. Xây dựng câu lệnh restic check
         cmd = ["restic", "check"]
         if retry_lock:
             cmd.extend(["--retry-lock", retry_lock])
         if with_cache:
             cmd.append("--with-cache")
+        if read_data:
+            cmd.append("--read-data")
+        elif subset:
+            cmd.extend(["--read-data-subset", subset])
 
         result["command"] = " ".join(cmd)
 
-        # 4. Thực thi qua subprocess với biến môi trường đã nạp
         proc = subprocess.run(
             cmd,
             env=os.environ.copy(),
@@ -119,12 +137,24 @@ def verify_repository(
         result["exit_code"] = proc.returncode
         result["stdout"] = stdout_text
         result["stderr"] = stderr_text
-        result["summary"] = interpret_exit_code(proc.returncode)
 
         if proc.returncode == 0:
             result["ok"] = True
             result["status"] = "SUCCESS"
+            if read_data:
+                result["summary"] = (
+                    "Thành công — repository toàn vẹn về cấu trúc và toàn bộ "
+                    "dữ liệu gốc, không phát hiện lỗi."
+                )
+            elif subset:
+                result["summary"] = (
+                    "Thành công — repository toàn vẹn về cấu trúc và phần "
+                    f"dữ liệu kiểm tra ({subset}), không phát hiện lỗi."
+                )
+            else:
+                result["summary"] = interpret_exit_code(proc.returncode)
         else:
+            result["summary"] = interpret_exit_code(proc.returncode)
             result["error_message"] = stderr_text or stdout_text or result["summary"]
 
     except Exception as exc:
@@ -162,11 +192,46 @@ def print_verify_report(result: Dict[str, Any]) -> None:
         print(f"\n--- CHI TIẾT LỖI ---\n{result['error_message']}")
 
 
-if __name__ == "__main__":
-    verify_result = verify_repository()
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Kiểm tra tính toàn vẹn repository Restic trên Amazon S3"
+    )
+    mode_group = parser.add_mutually_exclusive_group()
+    mode_group.add_argument(
+        "--read-data",
+        action="store_true",
+        help="Tải và kiểm tra toàn bộ dữ liệu gốc trong repository (định kỳ).",
+    )
+    mode_group.add_argument(
+        "--read-data-subset",
+        metavar="SUBSET",
+        help="Chỉ đọc một phần dữ liệu (vd: 1/7 hoặc 10%%).",
+    )
+    parser.add_argument(
+        "--retry-lock",
+        default="2m",
+        help="Thời gian chờ nếu repository đang bị khóa (mặc định: 2m).",
+    )
+    parser.add_argument(
+        "--with-cache",
+        action="store_true",
+        help="Dùng lại thư mục cache sẵn có.",
+    )
+    args = parser.parse_args()
+
+    verify_result = verify_repository(
+        retry_lock=args.retry_lock,
+        with_cache=args.with_cache,
+        read_data=args.read_data,
+        read_data_subset=args.read_data_subset,
+    )
     print_verify_report(verify_result)
 
     exit_code = 0 if verify_result["ok"] else (
         verify_result["exit_code"] if verify_result["exit_code"] > 0 else 1
     )
     sys.exit(exit_code)
+
+
+if __name__ == "__main__":
+    main()
