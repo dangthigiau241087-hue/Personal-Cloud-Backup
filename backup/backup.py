@@ -130,6 +130,26 @@ def backup_directory(
     )
 
 
+def backup_and_verify(
+    source_directory: str | os.PathLike[str],
+    bucket_name: str | None = None,
+    region_name: str | None = None,
+    s3_prefix: str | None = None,
+    tags: Sequence[str] | None = None,
+    auto_verify: bool = True,
+) -> tuple[subprocess.CompletedProcess[str], dict | None]:
+    """Sao lưu thư mục rồi tự động chạy restic check nếu backup thành công."""
+    backup_result = backup_directory(
+        source_directory, bucket_name, region_name, s3_prefix, tags=tags
+    )
+    if not auto_verify:
+        return backup_result, None
+
+    from verification.verify import verify_repository
+
+    return backup_result, verify_repository()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Create Restic snapshot")
     parser.add_argument("source")
@@ -137,17 +157,26 @@ def main() -> None:
     parser.add_argument("--region")
     parser.add_argument("--prefix")
     parser.add_argument("--tag", action="append", default=[], dest="tags")
+    parser.add_argument("--no-verify", action="store_true")
     args = parser.parse_args()
 
     try:
-        result = backup_directory(
+        result, verify_result = backup_and_verify(
             args.source,
             args.bucket,
             args.region,
             args.prefix,
             tags=args.tags,
+            auto_verify=not args.no_verify,
         )
         print(result.stdout.strip())
+        if verify_result is not None:
+            from verification.verify import print_verify_report
+
+            print_verify_report(verify_result)
+            if not verify_result["ok"]:
+                code = verify_result["exit_code"]
+                parser.exit(code if code > 0 else 1)
     except (FileNotFoundError, NotADirectoryError, ValueError) as exc:
         parser.error(str(exc))
     except subprocess.CalledProcessError as exc:

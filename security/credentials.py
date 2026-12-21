@@ -1,5 +1,7 @@
+import configparser
 import json
 import os
+import sys
 from pathlib import Path
 from typing import Any, Dict, Union
 
@@ -8,6 +10,13 @@ from botocore.exceptions import ClientError, NoCredentialsError, PartialCredenti
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 CONFIG_PATH = BASE_DIR / "config.json"
+AWS_CREDS_PATH = Path.home() / ".aws" / "credentials"
+EXPIRED_CODES = (
+    "ExpiredToken",
+    "ExpiredTokenException",
+    "InvalidClientTokenId",
+    "SignatureDoesNotMatch",
+)
 
 
 def load_project_config(config_path: Union[str, Path] = CONFIG_PATH) -> Dict[str, Any]:
@@ -44,15 +53,64 @@ def verify_aws_credentials(region_name: str = "us-east-1") -> bool:
         return True
 
     except (NoCredentialsError, PartialCredentialsError):
-        print("[LỖI] Không tìm thấy hoặc thiếu thông tin AWS Credentials trong ~/.aws/credentials.")
+        print(
+            "[LỖI] Không tìm thấy hoặc thiếu AWS Credentials trong ~/.aws/credentials.\n"
+            "Chạy để làm mới: python -X utf8 -m security.credentials --refresh"
+        )
         return False
     except ClientError as e:
         error_code = e.response.get("Error", {}).get("Code", "Unknown")
-        if error_code in ("ExpiredToken", "InvalidClientTokenId", "SignatureDoesNotMatch"):
-            print(f"[LỖI] Bộ khóa tạm thời đã hết hạn hoặc không hợp lệ ({error_code}). Hãy lấy lại khóa mới từ Learner Lab.")
+        if error_code in EXPIRED_CODES:
+            print(
+                f"[LỖI] Bộ khóa tạm thời đã hết hạn hoặc không hợp lệ ({error_code}).\n"
+                "Chạy để làm mới: python -X utf8 -m security.credentials --refresh"
+            )
         else:
             print(f"[LỖI AWS] {error_code}: {e}")
         return False
+
+
+def refresh_credentials() -> bool:
+    """Dán khối [default] mới từ Learner Lab, cập nhật ~/.aws/credentials và kiểm tra lại."""
+    print("Dán khối [default] từ AWS Learner Lab (AWS Details -> AWS CLI: Show), nhấn Enter trên dòng trống để lưu:")
+    lines = []
+    while True:
+        try:
+            line = input()
+        except EOFError:
+            break
+        if not line.strip():
+            if lines:
+                break
+            continue
+        lines.append(line.strip())
+
+    data = {}
+    for line in lines:
+        if line.startswith("[") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        key = k.strip()
+        if key in ("aws_access_key_id", "aws_secret_access_key", "aws_session_token"):
+            data[key] = v.strip()
+
+    if "aws_access_key_id" not in data or "aws_secret_access_key" not in data:
+        print("[LỖI] Thiếu aws_access_key_id hoặc aws_secret_access_key. Giữ nguyên tệp cũ.")
+        return False
+
+    AWS_CREDS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    parser = configparser.ConfigParser(interpolation=None)
+    if AWS_CREDS_PATH.exists():
+        parser.read(AWS_CREDS_PATH, encoding="utf-8")
+    parser["default"] = data
+    with open(AWS_CREDS_PATH, "w", encoding="utf-8") as f:
+        parser.write(f, space_around_delimiters=False)
+
+    for k in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"):
+        os.environ.pop(k, None)
+
+    print(f"\n[OK] Đã cập nhật {AWS_CREDS_PATH}. Đang xác thực lại...\n")
+    return verify_aws_credentials()
 
 
 def load_and_verify_environment(config_path: Union[str, Path] = CONFIG_PATH) -> Dict[str, str]:
@@ -76,8 +134,20 @@ def load_and_verify_environment(config_path: Union[str, Path] = CONFIG_PATH) -> 
     creds = session.get_credentials()
     if creds is None:
         raise RuntimeError(
-            "Không tìm thấy thông tin xác thực AWS. Vui lòng cập nhật ~/.aws/credentials từ Learner Lab."
+            "Không tìm thấy thông tin xác thực AWS. "
+            "Chạy: python -X utf8 -m security.credentials --refresh"
         )
+
+    try:
+        identity = session.client("sts", region_name=region).get_caller_identity()
+    except ClientError as exc:
+        code = exc.response.get("Error", {}).get("Code", "Unknown")
+        if code in EXPIRED_CODES:
+            raise RuntimeError(
+                f"Bộ khóa tạm thời đã hết hạn hoặc không hợp lệ ({code}). "
+                "Chạy: python -X utf8 -m security.credentials --refresh"
+            ) from exc
+        raise
 
     frozen = creds.get_frozen_credentials()
     os.environ["AWS_ACCESS_KEY_ID"] = frozen.access_key
@@ -90,9 +160,6 @@ def load_and_verify_environment(config_path: Union[str, Path] = CONFIG_PATH) -> 
     restic_repo = f"{repo_base}/{s3_prefix}" if s3_prefix else repo_base
     os.environ["RESTIC_REPOSITORY"] = restic_repo
     os.environ["RESTIC_PASSWORD"] = restic_password
-
-    sts_client = boto3.client("sts", region_name=region)
-    identity = sts_client.get_caller_identity()
 
     return {
         "account_id": identity.get("Account", ""),
@@ -107,11 +174,14 @@ def load_and_verify_environment(config_path: Union[str, Path] = CONFIG_PATH) -> 
 
 
 if __name__ == "__main__":
-    if verify_aws_credentials():
-        try:
-            env_info = load_and_verify_environment()
-            print("\n=== NẠP CẤU HÌNH RESTIC & SNS THÀNH CÔNG ===")
-            print(f"Restic Repo : {env_info['restic_repository']}")
-            print(f"SNS Topic   : {env_info['sns_topic_arn']}")
-        except Exception as exc:
-            print(f"\n[CẢNH BÁO CẤU HÌNH] {exc}")
+    ok = refresh_credentials() if "--refresh" in sys.argv else verify_aws_credentials()
+    if not ok:
+        sys.exit(1)
+    try:
+        env_info = load_and_verify_environment()
+        print("\n=== NẠP CẤU HÌNH RESTIC & SNS THÀNH CÔNG ===")
+        print(f"Restic Repo : {env_info['restic_repository']}")
+        print(f"SNS Topic   : {env_info['sns_topic_arn']}")
+    except Exception as exc:
+        print(f"\n[CẢNH BÁO CẤU HÌNH] {exc}")
+        sys.exit(1)
