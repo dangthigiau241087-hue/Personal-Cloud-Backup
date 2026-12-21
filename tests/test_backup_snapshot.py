@@ -5,11 +5,19 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from backup.backup import backup_directory, build_repository_url, load_backup_settings
+from backup.backup import BackupError, backup_directory, build_repository_url, load_backup_settings
 from backup.snapshot import create_snapshot, list_snapshots
 
 
 class BackupSnapshotTests(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.log_file = Path(folder.name) / "backup_log.txt"
+        patcher = patch("backup.backup.DEFAULT_LOG_FILE", self.log_file)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_repository_url(self) -> None:
         self.assertEqual(
             build_repository_url("bucket-name", "us-east-1", "restic-repo"),
@@ -92,8 +100,10 @@ class BackupSnapshotTests(unittest.TestCase):
 
     def test_missing_source(self) -> None:
         missing = Path(tempfile.gettempdir()) / "missing-backup-source"
-        with self.assertRaises(FileNotFoundError):
+        with self.assertRaises(BackupError) as raised:
             backup_directory(missing)
+        self.assertEqual(raised.exception.code, "INVALID_SOURCE")
+        self.assertIn("THẤT BẠI [INVALID_SOURCE]", self.log_file.read_text(encoding="utf-8"))
 
     def test_settings_load_from_config_and_verify_credentials(self) -> None:
         with (

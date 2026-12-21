@@ -2,23 +2,15 @@ from __future__ import annotations
 
 import argparse
 import subprocess
-from datetime import datetime
 from pathlib import Path
 
 from botocore.exceptions import BotoCoreError
 
-from .backup import backup_directory
+from .backup import BackupError, backup_directory
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_SOURCE = PROJECT_ROOT / "data" / "sample_data"
 DEFAULT_LOG_FILE = PROJECT_ROOT / "reports" / "backup_log.txt"
-
-
-def append_log(log_file: Path, message: str) -> None:
-    log_file.parent.mkdir(parents=True, exist_ok=True)
-    timestamp = datetime.now().astimezone().isoformat(timespec="seconds")
-    with log_file.open("a", encoding="utf-8") as handle:
-        handle.write(f"[{timestamp}] {message}\n")
 
 
 def run_scheduled_backup(
@@ -28,26 +20,14 @@ def run_scheduled_backup(
 ) -> int:
     source = Path(source_directory)
     log_path = Path(log_file)
-    append_log(log_path, f"Bắt đầu sao lưu: {source}")
-
     try:
-        result = backup_directory(source, tags=[tag] if tag else None)
-    except (OSError, ValueError, subprocess.SubprocessError, BotoCoreError) as exc:
-        output = " | ".join(
-            text.strip()
-            for text in (getattr(exc, "stdout", None), getattr(exc, "stderr", None))
-            if text and text.strip()
-        )
-        append_log(log_path, f"THẤT BẠI: {output or exc}")
+        backup_directory(source, tags=[tag] if tag else None, log_file=log_path)
+    except BackupError as exc:
+        print(f"THẤT BẠI {exc}")
         return 1
-
-    output = " | ".join(
-        line.strip()
-        for stream in (result.stdout, result.stderr)
-        for line in stream.splitlines()
-        if line.strip()
-    )
-    append_log(log_path, f"THÀNH CÔNG: {output or 'Restic hoàn tất.'}")
+    except (OSError, ValueError, subprocess.SubprocessError, BotoCoreError) as exc:
+        print(f"THẤT BẠI: {type(exc).__name__}")
+        return 1
     return 0
 
 

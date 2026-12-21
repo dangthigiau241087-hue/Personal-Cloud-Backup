@@ -5,3 +5,7 @@ Nhật ký sao lưu sẽ được ghi tại đây. Không ghi thông tin xác th
 [2026-12-16T00:17:57+07:00] Bắt đầu sao lưu: data/sample_data
 [2026-12-16T00:18:14+07:00] THÀNH CÔNG: using parent snapshot dfc5c39a | Files:           0 new,     0 changed,     4 unmodified | Dirs:            0 new,     0 changed,     5 unmodified | Added to the repository: 0 B   (0 B   stored) | processed 4 files, 1.193 KiB in 0:07 | snapshot d3cf3683 saved
 [2026-12-16] KIỂM TRA: restic ls latest xác nhận 4 tệp trong snapshot d3cf3683; restic check: no errors were found.
+[2026-12-17T23:56:29+07:00] Bắt đầu sao lưu: D:\ĐIỆN TOÁN ĐÁM MÂY\Personal-Cloud-Backup\data\sample_data
+[2026-12-20T23:56:27+07:00] Bắt đầu sao lưu: D:\ĐIỆN TOÁN ĐÁM MÂY\Personal-Cloud-Backup\data\sample_data
+[2026-12-21T23:08:16+07:00] THÀNH CÔNG [OK] source=D:\ĐIỆN TOÁN ĐÁM MÂY\Personal-Cloud-Backup\data\sample_data | using parent snapshot d3cf3683 |  | Files:           0 new,     3 changed,     1 unmodified | Dirs:            0 new,     5 changed,     0 unmodified | Added to the repository: 6.824 KiB (3.345 KiB stored) |  | processed 4 files, 1.193 KiB in 0:04 | snapshot 10db80dd saved
+[2026-12-21T23:08:44+07:00] THẤT BẠI [INVALID_SOURCE] Không tìm thấy thư mục nguồn: data\thu-muc-khong-ton-tai
