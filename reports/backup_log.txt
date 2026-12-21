@@ -9,3 +9,5 @@ Nhật ký sao lưu sẽ được ghi tại đây. Không ghi thông tin xác th
 [2026-12-20T23:56:27+07:00] Bắt đầu sao lưu: D:\ĐIỆN TOÁN ĐÁM MÂY\Personal-Cloud-Backup\data\sample_data
 [2026-12-21T23:08:16+07:00] THÀNH CÔNG [OK] source=D:\ĐIỆN TOÁN ĐÁM MÂY\Personal-Cloud-Backup\data\sample_data | using parent snapshot d3cf3683 |  | Files:           0 new,     3 changed,     1 unmodified | Dirs:            0 new,     5 changed,     0 unmodified | Added to the repository: 6.824 KiB (3.345 KiB stored) |  | processed 4 files, 1.193 KiB in 0:04 | snapshot 10db80dd saved
 [2026-12-21T23:08:44+07:00] THẤT BẠI [INVALID_SOURCE] Không tìm thấy thư mục nguồn: data\thu-muc-khong-ton-tai
+[2026-12-21T23:30:49+07:00] THẤT BẠI [INVALID_SOURCE] Không tìm thấy thư mục nguồn: data\thu-muc-khong-ton-tai
+[2026-12-21T23:42:26+07:00] THÀNH CÔNG [OK] source=D:\ĐIỆN TOÁN ĐÁM MÂY\Personal-Cloud-Backup\data\sample_data | using parent snapshot 10db80dd |  | Files:           1 new,     0 changed,     4 unmodified | Dirs:            0 new,     5 changed,     0 unmodified | Added to the repository: 7.707 KiB (3.635 KiB stored) |  | processed 5 files, 1.312 KiB in 0:05 | snapshot 9483baca saved
