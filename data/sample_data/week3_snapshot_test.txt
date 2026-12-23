@@ -1,0 +1,3 @@
+Personal Cloud Backup - Week 3, Task 2
+Purpose: confirm this file is present in the new snapshot.
+Backup tag: week3-task2
